@@ -1,0 +1,40 @@
+{
+  "directories": {
+    "buildResources": "electron-build-resources"
+  },
+  "appId": "com.stemroller.stemroller",
+  "productName": "StemRoller",
+  "files": [
+    {
+      "from": "build",
+      "to": "renderer-build"
+    },
+    "main-src",
+    "package.json"
+  ],
+  "extraFiles": [
+    {
+      "from": "anyos-extra-files/Models",
+      "to": "Models"
+    }
+  ],
+  "mac": {
+    "target": [{ "target": "dir", "arch": ["x64"] }],
+    "category": "public.app-category.music",
+    "extraFiles": [
+      {
+        "from": "mac-extra-files/ThirdPartyApps",
+        "to": "ThirdPartyApps"
+      }
+    ]
+  },
+  "win": {
+    "target": "dir",
+    "extraFiles": [
+      {
+        "from": "win-extra-files/ThirdPartyApps",
+        "to": "ThirdPartyApps"
+      }
+    ]
+  }
+}
