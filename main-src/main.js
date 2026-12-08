@@ -3,13 +3,11 @@ import fs from 'fs'
 import fsPromises from 'fs/promises'
 import { execSync } from 'child_process'
 import path from 'path'
-import { compareVersions } from 'compare-versions'
-import electronFetch from 'electron-fetch'
-const fetch = electronFetch.default
 import xxhash from 'xxhash-wasm'
 import serve from 'electron-serve'
 import Store from 'electron-store'
 import * as processQueue from './processQueue.js'
+import * as songs from './songs.js'
 import { searchYt } from './searchYt.js'
 
 let electronStore = null
@@ -38,7 +36,7 @@ async function handleSetProcessQueueItems(event, items) {
       type: 'info',
       title: 'Processing may take a while',
       message:
-        'On some computers, processing songs may take a long time. The app probably has not crashed unless it displays a "Failed" status for any of the songs you have chosen to split. If you\'ve waited longer than an hour and StemRoller still appears stuck, feel free to reach out and report the issue via Discord.',
+        'On some computers, processing songs may take a long time. The app probably has not crashed unless it displays a "Failed" status for any of the songs you have chosen to split. If you\'ve waited longer than an hour and it still appears stuck, try "Always use CPU" in Preferences.',
     })
     electronStore.set('warnedProcessingLongTime', true)
   }
@@ -93,7 +91,7 @@ async function handleOpenStemsPath(event, video) {
         type: 'warning',
         title: 'Folder Not Found',
         message:
-          "The folder containing this song's stems has been moved or deleted. If you would like to split this song again, simply select the original local file or drag-and-drop it onto the StemRoller window.",
+          "The folder containing this song's stems has been moved or deleted. If you would like to split this song again, simply select the original local file or drag-and-drop it onto the Audio Slice window.",
       })
 
       return 'not-found'
@@ -190,10 +188,26 @@ async function handleSetPyTorchBackend(event, backend) {
   return processQueue.setPyTorchBackend(backend)
 }
 
+async function handleGetSongDetails(event, videoId) {
+  return songs.getSongDetails(videoId)
+}
+
+async function handleExportMix(event, videoId, options) {
+  return songs.exportMix(videoId, options)
+}
+
+async function handleReanalyzeSong(event, videoId, title) {
+  return songs.reanalyzeSong(videoId, title)
+}
+
+async function handleShowFileInFolder(event, filePath) {
+  shell.showItemInFolder(filePath)
+}
+
 let mainWindow = null
 function createWindow() {
   mainWindow = new BrowserWindow({
-    title: 'StemRoller',
+    title: 'Audio Slice',
     show: false,
     backgroundColor: '#0F172A',
     minWidth: 640,
@@ -217,7 +231,8 @@ function createWindow() {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
-    checkForUpdates()
+    // Audio Slice is a fork, so StemRoller's own update check (which points at
+    // StemRoller's releases) stays off.
   })
 
   mainWindow.on('close', (event) => {
@@ -227,7 +242,7 @@ function createWindow() {
         buttons: ['Yes', 'No'],
         title: 'Confirm Quit',
         message:
-          "StemRoller is busy processing your songs. If you quit now, you'll lose any progress on the song currently being processed. Are you sure you want to interrupt the splitting process and quit StemRoller?",
+          "Audio Slice is busy processing your songs. If you quit now, you'll lose any progress on the song currently being processed. Are you sure you want to interrupt the splitting process and quit Audio Slice?",
       })
 
       if (response === 1) {
@@ -241,34 +256,6 @@ function createWindow() {
     mainWindow.loadURL(`http://localhost:${port}`)
   } else {
     loadURL(mainWindow)
-  }
-}
-
-async function checkForUpdates() {
-  try {
-    const remotePackageReq = await fetch(
-      'https://raw.githubusercontent.com/stemrollerapp/stemroller/main/package.json'
-    )
-    const remotePackageJson = await remotePackageReq.json()
-
-    const versionDifference = compareVersions(remotePackageJson.version, app.getVersion())
-
-    if (versionDifference > 0) {
-      const { response } = await dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        buttons: ['Yes', 'No'],
-        title: 'Update available!',
-        message: `An update is available! Would you like to visit the StemRoller website and download it now?\n\nYou are using: ${app.getVersion()}\nUpdated version: ${
-          remotePackageJson.version
-        }.`,
-      })
-
-      if (response === 0) {
-        await shell.openExternal('https://www.stemroller.com')
-      }
-    }
-  } catch (err) {
-    console.error(`Update check failed: ${err}`)
   }
 }
 
@@ -292,7 +279,7 @@ async function checkForMsvcRuntime() {
       buttons: ['Yes', 'No'],
       title: 'Please install Visual C++ Redistributable',
       message:
-        'This application requires the Microsoft Visual C++ Redistributable (x64) to be installed on your device. Would you like to download it now? (Please restart StemRoller once you have finished installing the Visual C++ Redistributable package).',
+        'This application requires the Microsoft Visual C++ Redistributable (x64) to be installed on your device. Would you like to download it now? (Please restart Audio Slice once you have finished installing the Visual C++ Redistributable package).',
     })
 
     if (response === 0) {
@@ -319,9 +306,9 @@ async function main() {
     } else {
       dialog.showMessageBoxSync({
         type: 'info',
-        title: 'StemRoller is busy',
+        title: 'Audio Slice is busy',
         message:
-          'An instance of StemRoller is currently busy. Please wait a few moments before attempting to launch StemRoller again, or reboot your device if this problem persists.',
+          'An instance of Audio Slice is currently busy. Please wait a few moments before attempting to launch Audio Slice again, or reboot your device if this problem persists.',
       })
     }
   })
@@ -362,6 +349,10 @@ async function main() {
     ipcMain.handle('setOutputFormat', handleSetOutputFormat)
     ipcMain.handle('getPyTorchBackend', handleGetPyTorchBackend)
     ipcMain.handle('setPyTorchBackend', handleSetPyTorchBackend)
+    ipcMain.handle('getSongDetails', handleGetSongDetails)
+    ipcMain.handle('exportMix', handleExportMix)
+    ipcMain.handle('reanalyzeSong', handleReanalyzeSong)
+    ipcMain.handle('showFileInFolder', handleShowFileInFolder)
   })
 
   app.on('window-all-closed', async () => {
@@ -379,7 +370,7 @@ if (process.env.NODE_ENV !== 'dev') {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         {
-          label: 'StemRoller',
+          label: 'Audio Slice',
           submenu: [
             { label: 'Hide', accelerator: 'CmdOrCtrl+H', role: 'hide' },
             { label: 'Quit', accelerator: 'CmdOrCtrl+Q', role: 'quit' },

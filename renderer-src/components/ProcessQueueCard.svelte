@@ -10,7 +10,8 @@
 
   export let video = null,
     onSplitClicked = null,
-    onCancelClicked = null
+    onCancelClicked = null,
+    onOpenSongClicked = null
   let hovered = false,
     cancelHovered = false
 
@@ -20,6 +21,10 @@
   }
 
   async function handleOpenStemsClicked() {
+    if (onOpenSongClicked && (await window.getSongDetails(video.videoId))) {
+      onOpenSongClicked(video)
+      return
+    }
     const result = await window.openStemsPath(video)
     if (result === 'split') {
       onSplitClicked(video, true)

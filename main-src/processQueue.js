@@ -5,6 +5,7 @@ import childProcess from 'child_process'
 import treeKill from 'tree-kill'
 import sanitizeFilename from 'sanitize-filename'
 import { app, BrowserWindow, powerSaveBlocker } from 'electron'
+import { analyzeSongFolder } from './audio/analyze.js'
 
 let statusUpdateCallback = null,
   donateUpdateCallback = null
@@ -79,7 +80,7 @@ if (PATH_TO_THIRD_PARTY_APPS) {
     (process.platform === 'win32' ? ';' : ':') +
     PATH_TO_DENO
 }
-const TMP_PREFIX = 'StemRoller-'
+const TMP_PREFIX = 'AudioSlice-'
 
 function getJobCount() {
   const MAX_NUM_JOBS = 4
@@ -134,6 +135,14 @@ function updateDemucsProgress(videoId, data) {
   }
 }
 
+// The environment for child processes, with the bundled ffmpeg and Demucs on the PATH.
+export function getChildProcessEnv() {
+  CHILD_PROCESS_ENV.LANG = `${(app.getSystemLocale() || 'en-US').replace('-', '_')}.UTF-8`
+  return CHILD_PROCESS_ENV
+}
+
+export const FFMPEG_COMMAND = FFMPEG_EXE_NAME
+
 function spawnAndWait(videoId, cwd, command, args, isDemucs) {
   return new Promise((resolve, reject) => {
     killCurChildProcess()
@@ -177,7 +186,7 @@ async function createYtCacheDir() {
     return
   }
 
-  ytCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'StemRoller-cache-'))
+  ytCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'AudioSlice-cache-'))
 }
 
 export async function deleteYtCacheDir() {
@@ -445,6 +454,20 @@ async function _processVideo(video, tmpDir) {
     )
   }
 
+  // Key, tempo and chords. A failure here never fails the split itself.
+  try {
+    console.log(`Detecting key, tempo and chords in "${outputBasePath}"`)
+    await analyzeSongFolder(outputBasePath, {
+      ffmpeg: FFMPEG_EXE_NAME,
+      env: getChildProcessEnv(),
+      fallbackFile: mediaPath,
+      title: video.title,
+    })
+  } catch (err) {
+    console.error('Key, tempo and chord detection failed')
+    console.trace(err)
+  }
+
   const elapsedSeconds = (Date.now() - beginTime) * 0.001
   console.log(
     `DONE processing video "${video.videoId}" - "${video.title}" (finished in ${Math.round(
@@ -599,7 +622,7 @@ export const getOutputPath = () => {
       return outputPath
     }
   }
-  return path.join(os.homedir(), 'Music', 'StemRoller')
+  return path.join(os.homedir(), 'Music', 'Audio Slice')
 }
 
 export const getModelName = () => {
@@ -609,7 +632,8 @@ export const getModelName = () => {
       return modelName
     }
   }
-  return 'htdemucs'
+  // Six stems (vocals, drums, bass, guitar, piano, other) by default.
+  return 'htdemucs_6s'
 }
 
 export const getLocalFileOutputToContainingDir = () => {

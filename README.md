@@ -1,50 +1,54 @@
-# StemRoller
+# Audio Slice
 
-StemRoller is the first free app which enables you to separate vocal and instrumental stems from any song with a single click! StemRoller uses Facebook's state-of-the-art [Demucs](https://github.com/facebookresearch/demucs) algorithm for demixing songs and integrates search results from YouTube.
+Audio Slice splits a song into stems on your own computer, lets you mute any of them and export the rest as one file, and reads the song's key, tempo and chords. There's no subscription and no cap on how many songs or stems you split.
 
-Simply type the name/artist of any song into the search bar and click the **Split** button that appears in the results! You'll need to wait several minutes for splitting to complete. Once stems have been extracted, you'll see an **Open** button next to the song - click that to access your stems!
+It is built on [StemRoller](https://github.com/stemrollerapp/stemroller), which runs Meta's [Demucs](https://github.com/facebookresearch/demucs) model locally. On Windows it uses an NVIDIA GPU through CUDA when one is present.
 
-_We also have a [Discord server](https://www.stemroller.com/chat) with update announcements and support_.
+## What it does
 
-## Quick Start
+- **6 stems by default:** vocals, drums, bass, guitar, piano and other. You can switch to the 4-stem models in Preferences.
+- **Mute and export:** click a finished song to open it, mute any stems (vocals, say) and export the rest as WAV (24-bit), FLAC or MP3.
+- **Key, tempo and chords:** detected after each split and saved next to the stems as `analysis.json` and `chords.txt`. Tempo comes from the drum stem, and key and chords from the bass, guitar, piano and other stems.
+- **Local files or YouTube search:** drop an audio file on the window, or search and click **Split**.
 
-Using StemRoller couldn't be easier - just head to the [StemRoller website](https://stemroller.com) or the [releases page](https://github.com/stemrollerapp/stemroller/releases) and download the latest version! That bundle includes everything you need to split stems. If, however, you want to get involved in StemRoller development, read on...
+Detection is heuristic. Tempo can come out at half or double the real value, so the app shows both. Chords cover major, minor, power chords, 7, m7 and maj7.
 
-## Install Dependencies
+## Run it on Windows
+
+You need [Git](https://git-scm.com/download/win) and [Node.js](https://nodejs.org/) 22 or newer.
 
 ```
-git clone https://github.com/stemrollerapp/stemroller.git
-cd stemroller
-npm i -D
+git clone https://github.com/conorbrown-dev/audio-slice.git
+cd audio-slice
+npm ci
+npm run download-third-party-apps
+npm run dev
 ```
 
-### Windows/macOS
+`download-third-party-apps` fetches the CUDA build of Demucs, the models, ffmpeg and yt-dlp, a few GB in all. It only needs to run once.
 
-`npm run download-third-party-apps`
+To build a standalone app instead of running from source:
 
-### Linux (Not officially supported)
+```
+npm run build:win
+```
 
-Install `ffmpeg` globally using your preferred package manager, and install `demucs` and `yt-dlp` globally with `pip`.
-If you get "Couldn't find appropriate backend" errors, try installing `libsox-dev`.
+The app lands in `dist/win-unpacked/Audio Slice.exe`.
 
-## Run in Development Mode
+Stems and mixes are saved under `Music\Audio Slice` unless you pick another folder in Preferences.
 
-`npm run dev`
+## macOS
 
-## Run in Production Mode
+The same steps work with `npm run build:mac`. The Mac build is x64 and runs on Apple Silicon through Rosetta, on the CPU, so it's much slower than a Windows PC with an NVIDIA card.
 
-`npm run build:svelte && npm run start`
+## Tests
 
-## Production Build
+```
+npm test
+```
 
-### Windows
-
-`npm run build:win`
-
-### macOS
-
-`npm run build:mac`
+The detection tests use synthesized audio. The ffmpeg tests run only when `ffmpeg` is on your PATH.
 
 ## License
 
-Your choice of Public Domain (Unlicense) or MIT No Attribution - please read the [LICENSE](https://github.com/stemrollerapp/stemroller/blob/main/LICENSE) file for more information.
+StemRoller is released under your choice of the Unlicense or MIT No Attribution. Audio Slice keeps the same terms. See [LICENSE](LICENSE).
