@@ -72,6 +72,9 @@ contextBridge.exposeInMainWorld('exportMix', (videoId, options) =>
 contextBridge.exposeInMainWorld('reanalyzeSong', (videoId, title) =>
   ipcRenderer.invoke('reanalyzeSong', videoId, title)
 )
+contextBridge.exposeInMainWorld('exportDrumMidi', (videoId, title) =>
+  ipcRenderer.invoke('exportDrumMidi', videoId, title)
+)
 contextBridge.exposeInMainWorld('showFileInFolder', (filePath) =>
   ipcRenderer.invoke('showFileInFolder', filePath)
 )

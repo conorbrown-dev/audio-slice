@@ -8,6 +8,7 @@
   import SaveIcon from '$icons/solid/SaveIcon.svelte'
   import FolderOpenIcon from '$icons/solid/FolderOpenIcon.svelte'
   import RefreshIcon from '$icons/solid/RefreshIcon.svelte'
+  import DocumentDownloadIcon from '$icons/solid/DocumentDownloadIcon.svelte'
 
   export let video = null,
     onCloseClick = null
@@ -21,6 +22,9 @@
   let exportError = null
   let detecting = false
   let detectError = null
+  let midiBusy = false
+  let midiResult = null
+  let midiError = null
 
   const STEM_LABELS = {
     vocals: 'Vocals',
@@ -88,6 +92,18 @@
       detectError = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
     }
     detecting = false
+  }
+
+  async function handleDrumMidi() {
+    midiBusy = true
+    midiError = null
+    midiResult = null
+    try {
+      midiResult = await window.exportDrumMidi(video.videoId, video.title)
+    } catch (err) {
+      midiError = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    }
+    midiBusy = false
   }
 
   function formatTime(seconds) {
@@ -250,6 +266,33 @@
             </p>
           {/if}
         </section>
+
+        {#if details.stems.includes('drums')}
+          <section>
+            <div class="text-lg font-bold mb-1">Drums to MIDI</div>
+            <p class="text-sm text-slate-400 mb-2">
+              Writes the kick, snare and closed hi-hat from the drums stem as a MIDI file at the song's tempo.
+            </p>
+            <Button
+              Icon={DocumentDownloadIcon}
+              text={midiBusy ? 'Converting…' : 'Drums to MIDI'}
+              disabled={midiBusy}
+              onClick={midiBusy ? null : handleDrumMidi}
+            />
+            {#if midiError}
+              <p class="text-sm text-red-400 mt-2">{midiError}</p>
+            {/if}
+            {#if midiResult}
+              <p class="text-sm text-slate-300 mt-2">
+                Saved <span class="font-semibold">{fileName(midiResult.path)}</span> at {midiResult.bpm} BPM:
+                {midiResult.counts.kick} kicks, {midiResult.counts.snare} snares, {midiResult.counts.hihat} hi-hats.
+                <button class="underline text-cyan-300" on:click={() => window.showFileInFolder(midiResult.path)}
+                  >Show in folder</button
+                >
+              </p>
+            {/if}
+          </section>
+        {/if}
       {/if}
     </div>
   </div>

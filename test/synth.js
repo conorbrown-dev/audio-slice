@@ -83,3 +83,84 @@ export function wavBytes(samples, sampleRate = SR) {
   }
   return buf
 }
+
+// A synthetic drum kit at `sr` Hz. pattern: per 16th-note step, a string of letters
+// (k = kick, s = snare, h = hi-hat). Returns the signal and the true hits.
+export function drumTrack({ bpm = 100, bars = 4, sr = 22050, seed = 7, pattern } = {}) {
+  let state = seed
+  const rand = () => {
+    state = (state * 1664525 + 1013904223) >>> 0
+    return state / 4294967296 - 0.5
+  }
+  const steps = pattern || [
+    'kh', '', 'h', '', 'sh', '', 'h', '', 'kh', '', 'kh', '', 'sh', '', 'h', '',
+  ]
+  const stepSec = 60 / bpm / 4
+  const total = Math.ceil((bars * steps.length * stepSec + 1) * sr)
+  const out = new Float32Array(total)
+  const truth = []
+  const add = (start, samples) => {
+    for (let i = 0; i < samples.length && start + i < total; i++) out[start + i] += samples[i]
+  }
+  const kick = (gain) => {
+    const len = Math.round(0.4 * sr)
+    const s = new Float32Array(len)
+    let phase = 0
+    for (let i = 0; i < len; i++) {
+      const t = i / sr
+      const f = 50 + 70 * Math.exp(-t / 0.03)
+      phase += (2 * Math.PI * f) / sr
+      s[i] = gain * Math.sin(phase) * Math.exp(-t / 0.12)
+      if (i < 0.004 * sr) s[i] += gain * 0.15 * rand()
+    }
+    return s
+  }
+  const snare = (gain) => {
+    const len = Math.round(0.3 * sr)
+    const s = new Float32Array(len)
+    let prev = 0
+    for (let i = 0; i < len; i++) {
+      const t = i / sr
+      const n = rand()
+      const bright = n - 0.6 * prev
+      prev = n
+      s[i] = gain * (0.5 * Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t / 0.05) + 0.6 * bright * Math.exp(-t / 0.09))
+    }
+    return s
+  }
+  const hat = (gain) => {
+    const len = Math.round(0.1 * sr)
+    const s = new Float32Array(len)
+    let p1 = 0
+    let p2 = 0
+    for (let i = 0; i < len; i++) {
+      const t = i / sr
+      const n = rand()
+      const hp = n - 2 * p1 + p2 // second difference keeps mostly the top of the spectrum
+      p2 = p1
+      p1 = n
+      s[i] = gain * 0.35 * hp * Math.exp(-t / 0.025)
+    }
+    return s
+  }
+  for (let bar = 0; bar < bars; bar++) {
+    steps.forEach((step, i) => {
+      const time = 0.5 + (bar * steps.length + i) * stepSec
+      const start = Math.round(time * sr)
+      const accent = i % 4 === 0 ? 1 : 0.7
+      for (const letter of step) {
+        if (letter === 'k') {
+          add(start, kick(0.8 * accent))
+          truth.push({ time, drum: 'kick' })
+        } else if (letter === 's') {
+          add(start, snare(0.7))
+          truth.push({ time, drum: 'snare' })
+        } else if (letter === 'h') {
+          add(start, hat(0.6 * accent))
+          truth.push({ time, drum: 'hihat' })
+        }
+      }
+    })
+  }
+  return { signal: out, truth, sr }
+}

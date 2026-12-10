@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SR, chordTrack, clickTrack } from './synth.js'
+import { SR, chordTrack, clickTrack, drumTrack } from './synth.js'
 import { detectTempo } from '../main-src/audio/tempo.js'
 import { analyzeSignals, formatChordSheet } from '../main-src/audio/analyze.js'
 import { findStemFiles } from '../main-src/audio/stems.js'
 import { buildMixdownArgs, mixFileName } from '../main-src/audio/mixdown.js'
+import { buildDrumMidi, countHits, secondsToTicks, transcribeDrums } from '../main-src/audio/drums.js'
 
 // Share of the song's time where the detected chord matches the one that was played.
 function chordAccuracy(detected, played) {
@@ -133,4 +134,76 @@ test('mixdown: names the file after what was muted', () => {
   assert.equal(mixFileName('Song', all, ['guitar', 'piano', 'other'], 'wav'), 'Song - mix without vocals, drums and bass.wav')
   assert.equal(mixFileName('Song', all, ['drums'], 'wav'), 'Song - drums only.wav')
   assert.equal(mixFileName('Song', all, all, 'flac'), 'Song - full mix.flac')
+})
+
+// Drum detection is checked on synthetic drums: a pitched-down sine kick, a noisy snare
+// and a bright, short hi-hat. A hit counts when the detected time is within 30 ms.
+function drumScore(found, truth, drum) {
+  const want = truth.filter((h) => h.drum === drum)
+  const got = found.filter((h) => h.drum === drum)
+  const used = new Set()
+  let hits = 0
+  for (const w of want) {
+    const i = got.findIndex((g, j) => !used.has(j) && Math.abs(g.time - w.time) < 0.03)
+    if (i >= 0) {
+      used.add(i)
+      hits++
+    }
+  }
+  return { want: want.length, got: got.length, hits }
+}
+
+for (const bpm of [90, 120, 150]) {
+  test(`drums: kick and snare found at ${bpm} BPM, hi-hats mostly found`, () => {
+    const { signal, truth, sr } = drumTrack({ bpm, bars: 4 })
+    const found = transcribeDrums(signal, sr)
+    const kick = drumScore(found, truth, 'kick')
+    const snare = drumScore(found, truth, 'snare')
+    const hat = drumScore(found, truth, 'hihat')
+    assert.equal(kick.hits, kick.want, `kick ${JSON.stringify(kick)}`)
+    assert.ok(kick.got <= kick.want + 1, `kick ${JSON.stringify(kick)}`)
+    assert.equal(snare.hits, snare.want, `snare ${JSON.stringify(snare)}`)
+    assert.ok(snare.got <= snare.want + 1, `snare ${JSON.stringify(snare)}`)
+    // Hats that land on a snare hit are left out, so 24 of the 32 is the expected floor.
+    assert.ok(hat.hits >= 22, `hihat ${JSON.stringify(hat)}`)
+    assert.ok(hat.got - hat.hits <= 2, `hihat ${JSON.stringify(hat)}`)
+  })
+}
+
+test('drums: hi-hats without a snare are not read as snares', () => {
+  const pattern = ['k', '', 'h', '', 'k', '', 'h', '', 'k', '', 'h', '', 'k', '', 'h', '']
+  const { signal, sr } = drumTrack({ bpm: 110, bars: 4, pattern })
+  const counts = countHits(transcribeDrums(signal, sr))
+  assert.deepEqual(counts, { kick: 16, snare: 0, hihat: 16 })
+})
+
+test('drums: MIDI file has the right header, tempo and drum notes', () => {
+  const hits = [
+    { time: 0, drum: 'kick', note: 36, velocity: 100 },
+    { time: 0.5, drum: 'snare', note: 38, velocity: 90 },
+    { time: 0.5, drum: 'hihat', note: 42, velocity: 60 },
+  ]
+  const midi = buildDrumMidi(hits, { bpm: 120, name: 'Song - drums' })
+  assert.equal(midi.subarray(0, 4).toString('latin1'), 'MThd')
+  assert.equal(midi.readUInt32BE(4), 6)
+  assert.equal(midi.readUInt16BE(8), 0) // format 0
+  assert.equal(midi.readUInt16BE(10), 1) // one track
+  assert.equal(midi.readUInt16BE(12), 480) // ticks per beat
+  assert.equal(midi.subarray(14, 18).toString('latin1'), 'MTrk')
+  assert.equal(midi.readUInt32BE(18), midi.length - 22)
+  const tempoAt = midi.indexOf(Buffer.from([0xff, 0x51, 0x03]))
+  assert.ok(tempoAt > 0)
+  assert.equal(midi.readUIntBE(tempoAt + 3, 3), 500000) // 120 BPM
+  const ons = []
+  for (let i = 0; i < midi.length - 2; i++) {
+    if (midi[i] === 0x99) ons.push([midi[i + 1], midi[i + 2]])
+  }
+  assert.deepEqual(ons, [
+    [36, 100],
+    [38, 90],
+    [42, 60],
+  ])
+  assert.deepEqual([...midi.subarray(-4)], [0x00, 0xff, 0x2f, 0x00])
+  // At 120 BPM half a second is one beat, 480 ticks.
+  assert.equal(secondsToTicks(0.5, 120), 480)
 })

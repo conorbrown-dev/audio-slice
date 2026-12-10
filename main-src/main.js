@@ -200,6 +200,10 @@ async function handleReanalyzeSong(event, videoId, title) {
   return songs.reanalyzeSong(videoId, title)
 }
 
+async function handleExportDrumMidi(event, videoId, title) {
+  return songs.exportDrumMidi(videoId, title)
+}
+
 async function handleShowFileInFolder(event, filePath) {
   shell.showItemInFolder(filePath)
 }
@@ -352,6 +356,7 @@ async function main() {
     ipcMain.handle('getSongDetails', handleGetSongDetails)
     ipcMain.handle('exportMix', handleExportMix)
     ipcMain.handle('reanalyzeSong', handleReanalyzeSong)
+    ipcMain.handle('exportDrumMidi', handleExportDrumMidi)
     ipcMain.handle('showFileInFolder', handleShowFileInFolder)
   })
 

@@ -4,9 +4,10 @@ import childProcess from 'child_process'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
-import { SR, chordTrack, clickTrack, wavBytes } from './synth.js'
+import { SR, chordTrack, clickTrack, drumTrack, wavBytes } from './synth.js'
 import { analyzeSongFolder, decodeMono, readAnalysis } from '../main-src/audio/analyze.js'
 import { buildMixdownArgs } from '../main-src/audio/mixdown.js'
+import { buildDrumMidi, countHits, DRUM_SAMPLE_RATE, transcribeDrums } from '../main-src/audio/drums.js'
 
 const hasFfmpeg = childProcess.spawnSync('ffmpeg', ['-version']).status === 0
 
@@ -75,4 +76,20 @@ test('silence detection tells a silent file from a real one', { skip: !hasFfmpeg
   assert.equal(await allSilent([quiet, loud]), false)
   assert.equal(parseMaxVolume('max_volume: -inf dB'), -Infinity)
   await fs.rm(dir, { recursive: true, force: true })
+})
+
+test('drums to MIDI from a 44.1 kHz WAV decoded the way the app does it', { skip: !hasFfmpeg }, async () => {
+  const { signal, truth } = drumTrack({ bpm: 120, bars: 4, sr: 44100 })
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'audio-slice-test-'))
+  const file = path.join(dir, 'Test Song - drums.wav')
+  await fs.writeFile(file, wavBytes(signal, 44100))
+  const decoded = await decodeMono(file, { sampleRate: DRUM_SAMPLE_RATE })
+  const counts = countHits(transcribeDrums(decoded, DRUM_SAMPLE_RATE))
+  const want = countHits(truth)
+  assert.equal(counts.kick, want.kick)
+  assert.equal(counts.snare, want.snare)
+  // Hi-hats played on a snare hit are left out.
+  assert.ok(counts.hihat >= want.hihat - 8 && counts.hihat <= want.hihat, JSON.stringify(counts))
+  const midi = buildDrumMidi(transcribeDrums(decoded, DRUM_SAMPLE_RATE), { bpm: 120 })
+  assert.equal(midi.subarray(0, 4).toString('latin1'), 'MThd')
 })

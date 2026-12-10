@@ -9,9 +9,10 @@ It is built on [StemRoller](https://github.com/stemrollerapp/stemroller), which 
 - **6 stems by default:** vocals, drums, bass, guitar, piano and other. You can switch to the 4-stem models in Preferences.
 - **Mute and export:** click a finished song to open it, mute any stems (vocals, say) and export the rest as WAV, FLAC or MP3.
 - **Key, tempo and chords:** detected after each split and saved next to the stems as `analysis.json` and `chords.txt`. Tempo comes from the drum stem, and key and chords from the bass, guitar, piano and other stems.
+- **Drums to MIDI:** in a song with a drums stem, press **Drums to MIDI** to save `<song> - drums.mid` next to the stems. It holds kick (note 36), snare (38) and closed hi-hat (42) on the General MIDI drum channel, at the detected tempo, ready to drag into a DAW.
 - **Local files or YouTube search:** drop an audio file on the window, or search and click **Split**.
 
-Detection is heuristic. Tempo can come out at half or double the real value, so the app shows both. Chords cover major, minor, power chords, 7, m7 and maj7.
+Detection is heuristic. Tempo can come out at half or double the real value, so the app shows both. Chords cover major, minor, power chords, 7, m7 and maj7. Drums to MIDI only knows kick, snare and closed hi-hat, so toms and cymbals come out as one of those or not at all, and a hi-hat played on the same beat as a snare is usually left out.
 
 ## Run it on Windows
 

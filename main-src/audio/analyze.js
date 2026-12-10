@@ -12,11 +12,14 @@ export const ANALYSIS_FILE = 'analysis.json'
 export const CHORDS_FILE = 'chords.txt'
 
 // Reads any audio file ffmpeg understands as mono samples at the analysis rate.
-export function decodeMono(filePath, { ffmpeg = 'ffmpeg', env = process.env } = {}) {
+export function decodeMono(
+  filePath,
+  { ffmpeg = 'ffmpeg', env = process.env, sampleRate = ANALYSIS_SAMPLE_RATE } = {}
+) {
   return new Promise((resolve, reject) => {
     const proc = childProcess.spawn(
       ffmpeg,
-      ['-v', 'error', '-i', filePath, '-ac', '1', '-ar', String(ANALYSIS_SAMPLE_RATE), '-f', 'f32le', 'pipe:1'],
+      ['-v', 'error', '-i', filePath, '-ac', '1', '-ar', String(sampleRate), '-f', 'f32le', 'pipe:1'],
       { env }
     )
     const chunks = []
