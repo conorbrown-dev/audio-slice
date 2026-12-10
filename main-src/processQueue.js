@@ -6,7 +6,7 @@ import treeKill from 'tree-kill'
 import sanitizeFilename from 'sanitize-filename'
 import { app, BrowserWindow, powerSaveBlocker } from 'electron'
 import { analyzeSongFolder } from './audio/analyze.js'
-import { allSilent, isSilent } from './audio/levels.js'
+import { allSilent, isSilent, measurePeakDb } from './audio/levels.js'
 
 let statusUpdateCallback = null,
   donateUpdateCallback = null
@@ -389,6 +389,25 @@ async function _processVideo(video, tmpDir) {
     null
   )
   const levelOptions = { ffmpeg: FFMPEG_EXE_NAME, env: getChildProcessEnv() }
+
+  // Decode the source to a plain 44.1 kHz stereo WAV with our own ffmpeg, so Demucs always reads
+  // the same simple format whatever the download or file was.
+  const sourcePath = mediaPath
+  const decodedPath = path.join(tmpDir, 'input.wav')
+  await spawnAndWait(
+    video.videoId,
+    tmpDir,
+    FFMPEG_EXE_NAME,
+    ['-y', '-i', sourcePath, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', decodedPath],
+    false
+  )
+  if (!(await ensureFileExists(decodedPath))) {
+    throw new Error('ffmpeg could not read the source audio')
+  }
+  const sourcePeak = await measurePeakDb(decodedPath, levelOptions)
+  console.log(`Source audio peak: ${sourcePeak} dB`)
+  mediaPath = decodedPath
+
   if (await isSilent(mediaPath, levelOptions)) {
     throw new Error(
       'The source audio is silent, so there is nothing to split. If it came from YouTube, try again or drop the audio file on the window instead.'
@@ -420,6 +439,9 @@ async function _processVideo(video, tmpDir) {
   const demucsWavFilesList = await listDemucsOutputFiles(demucsBasePath)
   if (demucsWavFilesList.length === 0) {
     throw new Error('No .wav output stems written - Demucs probably failed')
+  }
+  for (const stemFile of demucsWavFilesList) {
+    console.log(`Stem peak: ${path.basename(stemFile)} ${await measurePeakDb(stemFile, levelOptions)} dB`)
   }
   if (await allSilent(demucsWavFilesList, levelOptions)) {
     throw new Error(
@@ -477,7 +499,7 @@ async function _processVideo(video, tmpDir) {
       video.videoId,
       tmpDir,
       FFMPEG_EXE_NAME,
-      ['-i', mediaPath, ...compressionArgs, originalOutPath],
+      ['-i', sourcePath, ...compressionArgs, originalOutPath],
       false
     )
     const originalSuccess = await ensureFileExists(originalOutPath)
@@ -491,7 +513,7 @@ async function _processVideo(video, tmpDir) {
 
   const outputBasePathContainingFolder =
     video.mediaSource === 'local' && getLocalFileOutputToContainingDir()
-      ? path.dirname(mediaPath)
+      ? path.dirname(sourcePath)
       : getOutputPath()
   const outputBasePath = path.join(outputBasePathContainingFolder, outputFolderName)
   await fs.mkdir(outputBasePath, { recursive: true })
@@ -521,7 +543,7 @@ async function _processVideo(video, tmpDir) {
     await analyzeSongFolder(outputBasePath, {
       ffmpeg: FFMPEG_EXE_NAME,
       env: getChildProcessEnv(),
-      fallbackFile: mediaPath,
+      fallbackFile: decodedPath,
       title: video.title,
     })
   } catch (err) {
