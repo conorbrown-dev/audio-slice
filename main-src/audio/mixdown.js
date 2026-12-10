@@ -3,7 +3,7 @@
 // matches the original song and a mix without vocals is the song minus the vocals.
 
 const FORMAT_ARGS = {
-  wav: ['-c:a', 'pcm_s24le'],
+  wav: ['-c:a', 'pcm_s16le'],
   flac: ['-compression_level', '5'],
   mp3: ['-q:a', '0'],
 }

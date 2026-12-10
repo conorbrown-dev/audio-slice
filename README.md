@@ -7,7 +7,7 @@ It is built on [StemRoller](https://github.com/stemrollerapp/stemroller), which 
 ## What it does
 
 - **6 stems by default:** vocals, drums, bass, guitar, piano and other. You can switch to the 4-stem models in Preferences.
-- **Mute and export:** click a finished song to open it, mute any stems (vocals, say) and export the rest as WAV (24-bit), FLAC or MP3.
+- **Mute and export:** click a finished song to open it, mute any stems (vocals, say) and export the rest as WAV, FLAC or MP3.
 - **Key, tempo and chords:** detected after each split and saved next to the stems as `analysis.json` and `chords.txt`. Tempo comes from the drum stem, and key and chords from the bass, guitar, piano and other stems.
 - **Local files or YouTube search:** drop an audio file on the window, or search and click **Split**.
 

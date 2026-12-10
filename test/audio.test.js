@@ -121,7 +121,7 @@ test('mixdown: sums kept stems without normalising', () => {
     '-filter_complex', 'amix=inputs=3:duration=longest:normalize=0',
     '-q:a', '0', 'out.mp3',
   ])
-  assert.deepEqual(buildMixdownArgs(['a.wav'], 'o.wav', 'wav'), ['-y', '-i', 'a.wav', '-c:a', 'pcm_s24le', 'o.wav'])
+  assert.deepEqual(buildMixdownArgs(['a.wav'], 'o.wav', 'wav'), ['-y', '-i', 'a.wav', '-c:a', 'pcm_s16le', 'o.wav'])
   assert.throws(() => buildMixdownArgs([], 'o.wav', 'wav'))
   assert.throws(() => buildMixdownArgs(['a.wav'], 'o.ogg', 'ogg'))
 })

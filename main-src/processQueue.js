@@ -282,16 +282,18 @@ async function ensureFileExists(path) {
 async function convertDemucsFiles({ videoId, tmpDir, filesList, filetype, compressionArgs }) {
   console.log(`Converting files to format "${filetype}"`)
 
+  const convertedDir = path.join(tmpDir, 'converted')
+  await fs.mkdir(convertedDir, { recursive: true })
   const result = []
   for (const oldFilename of filesList) {
     const parsedOldFilename = path.parse(oldFilename)
-    const newFilename = `${path.join(parsedOldFilename.dir, parsedOldFilename.name)}.${filetype}`
+    const newFilename = path.join(convertedDir, `${parsedOldFilename.name}.${filetype}`)
 
     await spawnAndWait(
       videoId,
       tmpDir,
       FFMPEG_EXE_NAME,
-      ['-i', oldFilename, ...compressionArgs, newFilename],
+      ['-y', '-i', oldFilename, ...compressionArgs, newFilename],
       false
     )
 
@@ -312,7 +314,9 @@ function getFfmpegCompressionArguments(filetype) {
   } else if (filetype === 'flac') {
     return ['-compression_level', '5']
   } else if (filetype === 'wav') {
-    return []
+    // Plain 16-bit PCM, which every player opens. Demucs' own WAVs use a header that Windows Media
+    // Player and some other apps can't play, even though REAPER can.
+    return ['-c:a', 'pcm_s16le']
   }
   throw new Error(`Unrecognized filetype: ${filetype}`)
 }
@@ -448,16 +452,13 @@ async function _processVideo(video, tmpDir) {
       'Demucs wrote silent stems even though the source has sound. Try another model in Preferences.'
     )
   }
-  const demucsConvertedFilesList =
-    demucsStemsFiletype === 'wav'
-      ? demucsWavFilesList
-      : await convertDemucsFiles({
-          videoId: video.videoId,
-          tmpDir,
-          filesList: demucsWavFilesList,
-          filetype: demucsStemsFiletype,
-          compressionArgs,
-        })
+  const demucsConvertedFilesList = await convertDemucsFiles({
+    videoId: video.videoId,
+    tmpDir,
+    filesList: demucsWavFilesList,
+    filetype: demucsStemsFiletype,
+    compressionArgs,
+  })
   updateProgressRaw(video.videoId, 0.97)
 
   const instrumentalPath = path.join(tmpDir, `instrumental.${demucsStemsFiletype}`)

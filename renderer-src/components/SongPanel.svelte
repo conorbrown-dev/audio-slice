@@ -223,7 +223,7 @@
               class="border-solid border border-slate-700 bg-slate-900 text-slate-300 focus:outline-none focus:ring focus:ring-cyan-300 px-2 py-2 rounded-md"
               bind:value={format}
             >
-              <option value="wav">WAV (24-bit)</option>
+              <option value="wav">WAV</option>
               <option value="flac">FLAC</option>
               <option value="mp3">MP3</option>
             </select>
