@@ -1,10 +1,11 @@
-# Builds the single-file Windows exe and attaches it to a GitHub release.
-# Runs when a version tag like v1.0.0 is pushed:
+# Builds the single-file Windows exe on every push to main, as a download on the run's page.
+# When a version tag like v1.0.0 is pushed, it also attaches the exe to a GitHub release:
 #   git tag v1.0.1 && git push origin v1.0.1
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -27,7 +28,14 @@ jobs:
 
       - run: npm run build:release:win
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Audio-Slice-Windows
+          path: dist/Audio-Slice-*-Windows.exe
+          retention-days: 14
+
       - name: Attach the exe to the release
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
