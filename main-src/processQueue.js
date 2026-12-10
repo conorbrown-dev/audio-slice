@@ -5,6 +5,8 @@ import childProcess from 'child_process'
 import treeKill from 'tree-kill'
 import sanitizeFilename from 'sanitize-filename'
 import { app, BrowserWindow, powerSaveBlocker } from 'electron'
+import { analyzeSongFolder } from './audio/analyze.js'
+import { allSilent, isSilent, measurePeakDb } from './audio/levels.js'
 
 let statusUpdateCallback = null,
   donateUpdateCallback = null
@@ -79,7 +81,7 @@ if (PATH_TO_THIRD_PARTY_APPS) {
     (process.platform === 'win32' ? ';' : ':') +
     PATH_TO_DENO
 }
-const TMP_PREFIX = 'StemRoller-'
+const TMP_PREFIX = 'AudioSlice-'
 
 function getJobCount() {
   const MAX_NUM_JOBS = 4
@@ -134,6 +136,14 @@ function updateDemucsProgress(videoId, data) {
   }
 }
 
+// The environment for child processes, with the bundled ffmpeg and Demucs on the PATH.
+export function getChildProcessEnv() {
+  CHILD_PROCESS_ENV.LANG = `${(app.getSystemLocale() || 'en-US').replace('-', '_')}.UTF-8`
+  return CHILD_PROCESS_ENV
+}
+
+export const FFMPEG_COMMAND = FFMPEG_EXE_NAME
+
 function spawnAndWait(videoId, cwd, command, args, isDemucs) {
   return new Promise((resolve, reject) => {
     killCurChildProcess()
@@ -177,7 +187,7 @@ async function createYtCacheDir() {
     return
   }
 
-  ytCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'StemRoller-cache-'))
+  ytCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'AudioSlice-cache-'))
 }
 
 export async function deleteYtCacheDir() {
@@ -211,7 +221,28 @@ async function downloadYoutube(videoId, downloadPath) {
     '--progress',
     videoUrl,
   ]
-  await spawnAndWait(videoId, path.dirname(downloadPath), YT_DLP_EXE_NAME, ytDlpExeArgs, false)
+  const code = await spawnAndWait(
+    videoId,
+    path.dirname(downloadPath),
+    YT_DLP_EXE_NAME,
+    ytDlpExeArgs,
+    false
+  )
+  // Stop here when YouTube refuses the download, rather than handing Demucs a file that isn't there
+  if (code !== 0 || !(await pathExists(downloadPath))) {
+    throw new Error(
+      `yt-dlp could not download this video (exit code ${code}). Run "npm run download-third-party-apps" to update yt-dlp, or drop the audio file on the window instead.`
+    )
+  }
+}
+
+async function pathExists(filePath) {
+  try {
+    await fs.access(filePath)
+    return true
+  } catch (err) {
+    return false
+  }
 }
 
 async function findDemucsOutputDir(basePath) {
@@ -251,16 +282,18 @@ async function ensureFileExists(path) {
 async function convertDemucsFiles({ videoId, tmpDir, filesList, filetype, compressionArgs }) {
   console.log(`Converting files to format "${filetype}"`)
 
+  const convertedDir = path.join(tmpDir, 'converted')
+  await fs.mkdir(convertedDir, { recursive: true })
   const result = []
   for (const oldFilename of filesList) {
     const parsedOldFilename = path.parse(oldFilename)
-    const newFilename = `${path.join(parsedOldFilename.dir, parsedOldFilename.name)}.${filetype}`
+    const newFilename = path.join(convertedDir, `${parsedOldFilename.name}.${filetype}`)
 
     await spawnAndWait(
       videoId,
       tmpDir,
       FFMPEG_EXE_NAME,
-      ['-i', oldFilename, ...compressionArgs, newFilename],
+      ['-y', '-i', oldFilename, ...compressionArgs, newFilename],
       false
     )
 
@@ -281,9 +314,43 @@ function getFfmpegCompressionArguments(filetype) {
   } else if (filetype === 'flac') {
     return ['-compression_level', '5']
   } else if (filetype === 'wav') {
-    return []
+    // Plain 16-bit PCM, which every player opens. Demucs' own WAVs use a header that Windows Media
+    // Player and some other apps can't play, even though REAPER can.
+    return ['-c:a', 'pcm_s16le']
   }
   throw new Error(`Unrecognized filetype: ${filetype}`)
+}
+
+// Set when the GPU gave silent stems once, so later songs go straight to the CPU.
+let cudaGaveSilence = false
+
+async function runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu) {
+  console.log(
+    `Splitting video "${video.videoId}"; ${jobCount} jobs using model "${demucsModelName}"...`
+  )
+  const demucsExeArgs = [mediaPath, '-n', demucsModelName, '-j', jobCount]
+  if (forceCpu) {
+    console.log('Running with "-d cpu" to force CPU instead of CUDA')
+    demucsExeArgs.push('-d', 'cpu')
+  } else if (process.platform === 'darwin') {
+    // Maybe need to apply https://github.com/facebookresearch/demucs/pull/575/files instead, in case MPS is not available on Intel Macs ??
+    console.log('Running with "-d mps" to force MPS instead of CPU/CUDA')
+    demucsExeArgs.push('-d', 'mps')
+  }
+
+  if (PATH_TO_MODELS) {
+    demucsExeArgs.push('--repo', PATH_TO_MODELS)
+  }
+  if (demucsModelName.indexOf('_ft') >= 0) {
+    curProgressFtStemIdx = 0
+  } else {
+    curProgressFtStemIdx = null
+  }
+  const demucsCode = await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
+  curProgressFtStemIdx = null
+  if (demucsCode !== 0) {
+    throw new Error(`Demucs failed with exit code ${demucsCode}`)
+  }
 }
 
 async function _processVideo(video, tmpDir) {
@@ -325,30 +392,51 @@ async function _processVideo(video, tmpDir) {
     },
     null
   )
-  const jobCount = getJobCount()
-  console.log(
-    `Splitting video "${video.videoId}"; ${jobCount} jobs using model "${demucsModelName}"...`
+  const levelOptions = { ffmpeg: FFMPEG_EXE_NAME, env: getChildProcessEnv() }
+
+  // Decode the source to a plain 44.1 kHz stereo WAV with our own ffmpeg, so Demucs always reads
+  // the same simple format whatever the download or file was.
+  const sourcePath = mediaPath
+  const decodedPath = path.join(tmpDir, 'input.wav')
+  await spawnAndWait(
+    video.videoId,
+    tmpDir,
+    FFMPEG_EXE_NAME,
+    ['-y', '-i', sourcePath, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', decodedPath],
+    false
   )
-  const demucsExeArgs = [mediaPath, '-n', demucsModelName, '-j', jobCount]
-  if (getPyTorchBackend() === 'cpu') {
-    console.log('Running with "-d cpu" to force CPU instead of CUDA')
-    demucsExeArgs.push('-d', 'cpu')
-  } else if (process.platform === 'darwin') {
-    // Maybe need to apply https://github.com/facebookresearch/demucs/pull/575/files instead, in case MPS is not available on Intel Macs ??
-    console.log('Running with "-d mps" to force MPS instead of CPU/CUDA')
-    demucsExeArgs.push('-d', 'mps')
+  if (!(await ensureFileExists(decodedPath))) {
+    throw new Error('ffmpeg could not read the source audio')
+  }
+  const sourcePeak = await measurePeakDb(decodedPath, levelOptions)
+  console.log(`Source audio peak: ${sourcePeak} dB`)
+  mediaPath = decodedPath
+
+  if (await isSilent(mediaPath, levelOptions)) {
+    throw new Error(
+      'The source audio is silent, so there is nothing to split. If it came from YouTube, try again or drop the audio file on the window instead.'
+    )
   }
 
-  if (PATH_TO_MODELS) {
-    demucsExeArgs.push('--repo', PATH_TO_MODELS)
+  const jobCount = getJobCount()
+  const separatedPath = path.join(tmpDir, 'separated')
+  let forceCpu = getPyTorchBackend() === 'cpu' || cudaGaveSilence
+  await runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu)
+  if (!forceCpu && process.platform === 'win32') {
+    const firstTry = await listDemucsOutputFiles(
+      await findDemucsOutputDir(path.join(separatedPath, demucsModelName))
+    )
+    if (await allSilent(firstTry, levelOptions)) {
+      // Some GPU and driver combinations make Demucs write silent stems. Split again on the CPU,
+      // and stay on the CPU for the rest of this session.
+      console.log('Demucs wrote silent stems on the GPU; splitting again on the CPU')
+      cudaGaveSilence = true
+      forceCpu = true
+      await fs.rm(separatedPath, { recursive: true, force: true })
+      updateProgressRaw(video.videoId, 0)
+      await runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu)
+    }
   }
-  if (demucsModelName.indexOf('_ft') >= 0) {
-    curProgressFtStemIdx = 0
-  } else {
-    curProgressFtStemIdx = null
-  }
-  await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
-  curProgressFtStemIdx = null
   updateProgressRaw(video.videoId, 0.95)
 
   const demucsBasePath = await findDemucsOutputDir(path.join(tmpDir, 'separated', demucsModelName))
@@ -356,16 +444,21 @@ async function _processVideo(video, tmpDir) {
   if (demucsWavFilesList.length === 0) {
     throw new Error('No .wav output stems written - Demucs probably failed')
   }
-  const demucsConvertedFilesList =
-    demucsStemsFiletype === 'wav'
-      ? demucsWavFilesList
-      : await convertDemucsFiles({
-          videoId: video.videoId,
-          tmpDir,
-          filesList: demucsWavFilesList,
-          filetype: demucsStemsFiletype,
-          compressionArgs,
-        })
+  for (const stemFile of demucsWavFilesList) {
+    console.log(`Stem peak: ${path.basename(stemFile)} ${await measurePeakDb(stemFile, levelOptions)} dB`)
+  }
+  if (await allSilent(demucsWavFilesList, levelOptions)) {
+    throw new Error(
+      'Demucs wrote silent stems even though the source has sound. Try another model in Preferences.'
+    )
+  }
+  const demucsConvertedFilesList = await convertDemucsFiles({
+    videoId: video.videoId,
+    tmpDir,
+    filesList: demucsWavFilesList,
+    filetype: demucsStemsFiletype,
+    compressionArgs,
+  })
   updateProgressRaw(video.videoId, 0.97)
 
   const instrumentalPath = path.join(tmpDir, `instrumental.${demucsStemsFiletype}`)
@@ -407,7 +500,7 @@ async function _processVideo(video, tmpDir) {
       video.videoId,
       tmpDir,
       FFMPEG_EXE_NAME,
-      ['-i', mediaPath, ...compressionArgs, originalOutPath],
+      ['-i', sourcePath, ...compressionArgs, originalOutPath],
       false
     )
     const originalSuccess = await ensureFileExists(originalOutPath)
@@ -421,7 +514,7 @@ async function _processVideo(video, tmpDir) {
 
   const outputBasePathContainingFolder =
     video.mediaSource === 'local' && getLocalFileOutputToContainingDir()
-      ? path.dirname(mediaPath)
+      ? path.dirname(sourcePath)
       : getOutputPath()
   const outputBasePath = path.join(outputBasePathContainingFolder, outputFolderName)
   await fs.mkdir(outputBasePath, { recursive: true })
@@ -443,6 +536,20 @@ async function _processVideo(video, tmpDir) {
       originalOutPath,
       path.join(outputBasePath, `${outputFilenamesPrefix}original.${demucsStemsFiletype}`)
     )
+  }
+
+  // Key, tempo and chords. A failure here never fails the split itself.
+  try {
+    console.log(`Detecting key, tempo and chords in "${outputBasePath}"`)
+    await analyzeSongFolder(outputBasePath, {
+      ffmpeg: FFMPEG_EXE_NAME,
+      env: getChildProcessEnv(),
+      fallbackFile: decodedPath,
+      title: video.title,
+    })
+  } catch (err) {
+    console.error('Key, tempo and chord detection failed')
+    console.trace(err)
   }
 
   const elapsedSeconds = (Date.now() - beginTime) * 0.001
@@ -475,7 +582,11 @@ async function processVideo(video) {
     if (status === null) {
       console.log('Task was canceled by user.')
     } else {
-      setVideoStatusAndPath(video.videoId, { step: 'error' }, null)
+      setVideoStatusAndPath(
+        video.videoId,
+        { step: 'error', message: err && err.message ? err.message : String(err) },
+        null
+      )
     }
   } finally {
     curProgressFtStemIdx = null
@@ -599,7 +710,7 @@ export const getOutputPath = () => {
       return outputPath
     }
   }
-  return path.join(os.homedir(), 'Music', 'StemRoller')
+  return path.join(os.homedir(), 'Music', 'Audio Slice')
 }
 
 export const getModelName = () => {
@@ -609,7 +720,8 @@ export const getModelName = () => {
       return modelName
     }
   }
-  return 'htdemucs'
+  // Six stems (vocals, drums, bass, guitar, piano, other) by default.
+  return 'htdemucs_6s'
 }
 
 export const getLocalFileOutputToContainingDir = () => {

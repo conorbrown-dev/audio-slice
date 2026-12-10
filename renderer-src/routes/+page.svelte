@@ -4,8 +4,10 @@
   import FileDropCatcher from '$components/FileDropCatcher.svelte'
   import ProcessQueue from '$components/ProcessQueue.svelte'
   import BottomBar from '$components/BottomBar.svelte'
+  import SongPanel from '$components/SongPanel.svelte'
 
   let processQueueItems = []
+  let openSong = null
 
   async function handleSplitClicked(video, retry) {
     if (retry) {
@@ -85,6 +87,7 @@
       items={processQueueItems}
       onSplitClicked={handleSplitClicked}
       onCancelClicked={handleCancelClicked}
+      onOpenSongClicked={(video) => (openSong = video)}
     />
   {/if}
 
@@ -92,3 +95,9 @@
 </div>
 
 <FileDropCatcher onFileDropped={handleFileSelected} />
+
+{#if openSong}
+  {#key openSong.videoId}
+    <SongPanel video={openSong} onCloseClick={() => (openSong = null)} />
+  {/key}
+{/if}

@@ -63,6 +63,22 @@ contextBridge.exposeInMainWorld('setPyTorchBackend', (backend) =>
   ipcRenderer.invoke('setPyTorchBackend', backend)
 )
 
+contextBridge.exposeInMainWorld('getSongDetails', (videoId) =>
+  ipcRenderer.invoke('getSongDetails', videoId)
+)
+contextBridge.exposeInMainWorld('exportMix', (videoId, options) =>
+  ipcRenderer.invoke('exportMix', videoId, options)
+)
+contextBridge.exposeInMainWorld('reanalyzeSong', (videoId, title) =>
+  ipcRenderer.invoke('reanalyzeSong', videoId, title)
+)
+contextBridge.exposeInMainWorld('exportDrumMidi', (videoId, title) =>
+  ipcRenderer.invoke('exportDrumMidi', videoId, title)
+)
+contextBridge.exposeInMainWorld('showFileInFolder', (filePath) =>
+  ipcRenderer.invoke('showFileInFolder', filePath)
+)
+
 let handlers = new Map()
 contextBridge.exposeInMainWorld(
   'setVideoStatusUpdateHandler',

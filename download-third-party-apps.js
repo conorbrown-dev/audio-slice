@@ -49,6 +49,10 @@ async function fileExists(filePath) {
 }
 
 async function moveDirChildrenUpAndDeleteDir(dirName) {
+  if (!(await fileExists(dirName))) {
+    console.log(`Nothing to move, "${dirName}" is not there (already done on an earlier run)`)
+    return
+  }
   const parentDirName = path.resolve(path.join(dirName, '..'))
   const fileNames = await fsPromises.readdir(dirName)
   for (const fileName of fileNames) {
@@ -73,6 +77,23 @@ async function moveDirChildrenUpAndDeleteDir(dirName) {
     recursive: true,
   })
   console.log(`Delete succeeded: "${dirName}"`)
+}
+
+async function findDirs(parent, pattern) {
+  try {
+    const entries = await fsPromises.readdir(parent, { withFileTypes: true })
+    return entries
+      .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
+      .map((entry) => path.join(parent, entry.name))
+  } catch (err) {
+    return []
+  }
+}
+
+async function renameIfThere(from, to) {
+  if (await fileExists(from)) {
+    await fsPromises.rename(from, to)
+  }
 }
 
 async function main() {
@@ -136,7 +157,7 @@ async function main() {
         ),
       ],
       [
-        'https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp_win.zip',
+        'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip',
         path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'yt-dlp', 'yt-dlp_win.zip'),
       ]
     )
@@ -151,7 +172,7 @@ async function main() {
         path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg', 'ffprobe-release.zip'),
       ],
       [
-        'https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp_macos.zip',
+        'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos.zip',
         path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'yt-dlp', 'yt-dlp_macos.zip'),
       ]
     )
@@ -169,15 +190,58 @@ async function main() {
     ])
   }
 
-  for (const download of downloads) {
-    if (!(await fileExists(download[1]))) {
-      console.log(`Downloading: "${download[0]}"`)
-      await downloadFile(download[0], download[1])
-      console.log(`Download successful! Saved "${download[0]}" to "${download[1]}"`)
-    }
+  // Skip anything an earlier run already downloaded and unpacked, so the script can be run again
+  // after a failure without fetching gigabytes twice. yt-dlp is always refreshed, because YouTube
+  // stops working with old versions.
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  const thirdParty = path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps')
+  const alreadyInstalled = {
+    demucs: [path.join(thirdParty, 'demucs-cxfreeze', `demucs-cxfreeze${exe}`)],
+    ffmpeg: [
+      path.join(thirdParty, 'ffmpeg', 'bin', `ffmpeg${exe}`),
+      ...(await findDirs(path.join(thirdParty, 'ffmpeg'), /^ffmpeg-.*-essentials_build$/)),
+    ],
+    ffprobe: [path.join(thirdParty, 'ffmpeg', 'bin', `ffprobe${exe}`)],
+    deno: [path.join(thirdParty, 'deno', `deno${exe}`)],
+  }
+  function installedKey(filePath) {
+    const name = path.basename(filePath)
+    if (name.startsWith('demucs-cxfreeze')) return 'demucs'
+    if (name.startsWith('ffprobe')) return 'ffprobe'
+    if (name.startsWith('ffmpeg')) return 'ffmpeg'
+    if (name.startsWith('deno')) return 'deno'
+    return null
   }
 
+  const pending = []
   for (const download of downloads) {
+    if (await fileExists(download[1])) {
+      // Downloaded on an earlier run but maybe not unpacked yet
+      console.log(`Already downloaded: "${download[1]}"`)
+      pending.push(download)
+      continue
+    }
+    const key = installedKey(download[1])
+    let skip = false
+    if (key) {
+      for (const marker of alreadyInstalled[key]) {
+        if (await fileExists(marker)) {
+          skip = true
+          break
+        }
+      }
+    }
+    if (skip) {
+      console.log(`Already installed, skipping: "${download[1]}"`)
+      continue
+    }
+    console.log(`Downloading: "${download[0]}"`)
+    await downloadFile(download[0], download[1])
+    console.log(`Download successful! Saved "${download[0]}" to "${download[1]}"`)
+    pending.push(download)
+  }
+
+  for (const download of pending) {
     const ext = path.extname(download[1])
     if (ext === '.zip' || ext === '.7z') {
       console.log(`Extracting: "${download[1]}"`)
@@ -208,28 +272,28 @@ async function main() {
   )
 
   if (process.platform === 'win32') {
-    await moveDirChildrenUpAndDeleteDir(
-      path.join(
-        `${winOrMac}-extra-files`,
-        'ThirdPartyApps',
-        'ffmpeg',
-        'ffmpeg-8.1.2-essentials_build'
-      )
+    // The folder inside the ffmpeg zip is named after the current ffmpeg version, so find it.
+    const ffmpegDirs = await findDirs(
+      path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg'),
+      /^ffmpeg-.*-essentials_build$/
     )
+    for (const dir of ffmpegDirs) {
+      await moveDirChildrenUpAndDeleteDir(dir)
+    }
   } else if (process.platform === 'darwin') {
     console.log('Moving: ffmpeg and ffprobe')
-    await fsPromises.rename(
+    await renameIfThere(
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg', 'ffmpeg'),
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg', 'bin', 'ffmpeg')
     )
-    await fsPromises.rename(
+    await renameIfThere(
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg', 'ffprobe'),
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'ffmpeg', 'bin', 'ffprobe')
     )
     console.log('Move successful: ffmpeg and ffprobe')
 
     console.log('Renaming yt-dlp_macos to yt-dlp')
-    await fsPromises.rename(
+    await renameIfThere(
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'yt-dlp', 'yt-dlp_macos'),
       path.join(`${winOrMac}-extra-files`, 'ThirdPartyApps', 'yt-dlp', 'yt-dlp')
     )
@@ -237,4 +301,7 @@ async function main() {
   }
 }
 
-main()
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

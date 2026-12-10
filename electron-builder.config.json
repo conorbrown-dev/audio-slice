@@ -2,8 +2,8 @@
   "directories": {
     "buildResources": "electron-build-resources"
   },
-  "appId": "com.stemroller.stemroller",
-  "productName": "StemRoller",
+  "appId": "com.conorbrown.audioslice",
+  "productName": "Audio Slice",
   "files": [
     {
       "from": "build",

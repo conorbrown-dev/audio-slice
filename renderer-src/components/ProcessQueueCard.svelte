@@ -10,7 +10,8 @@
 
   export let video = null,
     onSplitClicked = null,
-    onCancelClicked = null
+    onCancelClicked = null,
+    onOpenSongClicked = null
   let hovered = false,
     cancelHovered = false
 
@@ -20,6 +21,10 @@
   }
 
   async function handleOpenStemsClicked() {
+    if (onOpenSongClicked && (await window.getSongDetails(video.videoId))) {
+      onOpenSongClicked(video)
+      return
+    }
     const result = await window.openStemsPath(video)
     if (result === 'split') {
       onSplitClicked(video, true)
@@ -72,6 +77,7 @@
     on:mouseleave={() => (hovered = false)}
     role="button"
     tabindex="0"
+    title={status.step === 'error' && status.message ? status.message : null}
   >
     {#if status.step === 'processing' || status.step === 'downloading'}
       <div class="grow-0 shrink-0 w-5 h-5 text-slate-100 animate-pulse">
