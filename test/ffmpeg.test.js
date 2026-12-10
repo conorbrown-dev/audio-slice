@@ -59,3 +59,20 @@ test('ffmpeg mixdown without vocals equals drums plus guitar', { skip: !hasFfmpe
   }
   assert.ok(err < 0.01, `max difference ${err}`)
 })
+
+test('silence detection tells a silent file from a real one', { skip: !hasFfmpeg }, async () => {
+  const { measurePeakDb, allSilent, parseMaxVolume } = await import('../main-src/audio/levels.js')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'as-levels-'))
+  const loud = path.join(dir, 'loud.wav')
+  const quiet = path.join(dir, 'quiet.wav')
+  const tone = new Float32Array(SR)
+  for (let i = 0; i < SR; i++) tone[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / SR)
+  await fs.writeFile(loud, wavBytes(tone))
+  await fs.writeFile(quiet, wavBytes(new Float32Array(SR)))
+  const peak = await measurePeakDb(loud)
+  assert.ok(peak > -8 && peak < -4, `peak ${peak}`)
+  assert.equal(await allSilent([quiet]), true)
+  assert.equal(await allSilent([quiet, loud]), false)
+  assert.equal(parseMaxVolume('max_volume: -inf dB'), -Infinity)
+  await fs.rm(dir, { recursive: true, force: true })
+})

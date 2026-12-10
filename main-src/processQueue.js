@@ -6,6 +6,7 @@ import treeKill from 'tree-kill'
 import sanitizeFilename from 'sanitize-filename'
 import { app, BrowserWindow, powerSaveBlocker } from 'electron'
 import { analyzeSongFolder } from './audio/analyze.js'
+import { allSilent, isSilent } from './audio/levels.js'
 
 let statusUpdateCallback = null,
   donateUpdateCallback = null
@@ -316,6 +317,38 @@ function getFfmpegCompressionArguments(filetype) {
   throw new Error(`Unrecognized filetype: ${filetype}`)
 }
 
+// Set when the GPU gave silent stems once, so later songs go straight to the CPU.
+let cudaGaveSilence = false
+
+async function runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu) {
+  console.log(
+    `Splitting video "${video.videoId}"; ${jobCount} jobs using model "${demucsModelName}"...`
+  )
+  const demucsExeArgs = [mediaPath, '-n', demucsModelName, '-j', jobCount]
+  if (forceCpu) {
+    console.log('Running with "-d cpu" to force CPU instead of CUDA')
+    demucsExeArgs.push('-d', 'cpu')
+  } else if (process.platform === 'darwin') {
+    // Maybe need to apply https://github.com/facebookresearch/demucs/pull/575/files instead, in case MPS is not available on Intel Macs ??
+    console.log('Running with "-d mps" to force MPS instead of CPU/CUDA')
+    demucsExeArgs.push('-d', 'mps')
+  }
+
+  if (PATH_TO_MODELS) {
+    demucsExeArgs.push('--repo', PATH_TO_MODELS)
+  }
+  if (demucsModelName.indexOf('_ft') >= 0) {
+    curProgressFtStemIdx = 0
+  } else {
+    curProgressFtStemIdx = null
+  }
+  const demucsCode = await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
+  curProgressFtStemIdx = null
+  if (demucsCode !== 0) {
+    throw new Error(`Demucs failed with exit code ${demucsCode}`)
+  }
+}
+
 async function _processVideo(video, tmpDir) {
   const demucsModelName = getModelName()
   const demucsStemsFiletype = getOutputFormat()
@@ -355,32 +388,31 @@ async function _processVideo(video, tmpDir) {
     },
     null
   )
-  const jobCount = getJobCount()
-  console.log(
-    `Splitting video "${video.videoId}"; ${jobCount} jobs using model "${demucsModelName}"...`
-  )
-  const demucsExeArgs = [mediaPath, '-n', demucsModelName, '-j', jobCount]
-  if (getPyTorchBackend() === 'cpu') {
-    console.log('Running with "-d cpu" to force CPU instead of CUDA')
-    demucsExeArgs.push('-d', 'cpu')
-  } else if (process.platform === 'darwin') {
-    // Maybe need to apply https://github.com/facebookresearch/demucs/pull/575/files instead, in case MPS is not available on Intel Macs ??
-    console.log('Running with "-d mps" to force MPS instead of CPU/CUDA')
-    demucsExeArgs.push('-d', 'mps')
+  const levelOptions = { ffmpeg: FFMPEG_EXE_NAME, env: getChildProcessEnv() }
+  if (await isSilent(mediaPath, levelOptions)) {
+    throw new Error(
+      'The source audio is silent, so there is nothing to split. If it came from YouTube, try again or drop the audio file on the window instead.'
+    )
   }
 
-  if (PATH_TO_MODELS) {
-    demucsExeArgs.push('--repo', PATH_TO_MODELS)
-  }
-  if (demucsModelName.indexOf('_ft') >= 0) {
-    curProgressFtStemIdx = 0
-  } else {
-    curProgressFtStemIdx = null
-  }
-  const demucsCode = await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
-  curProgressFtStemIdx = null
-  if (demucsCode !== 0) {
-    throw new Error(`Demucs failed with exit code ${demucsCode}`)
+  const jobCount = getJobCount()
+  const separatedPath = path.join(tmpDir, 'separated')
+  let forceCpu = getPyTorchBackend() === 'cpu' || cudaGaveSilence
+  await runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu)
+  if (!forceCpu && process.platform === 'win32') {
+    const firstTry = await listDemucsOutputFiles(
+      await findDemucsOutputDir(path.join(separatedPath, demucsModelName))
+    )
+    if (await allSilent(firstTry, levelOptions)) {
+      // Some GPU and driver combinations make Demucs write silent stems. Split again on the CPU,
+      // and stay on the CPU for the rest of this session.
+      console.log('Demucs wrote silent stems on the GPU; splitting again on the CPU')
+      cudaGaveSilence = true
+      forceCpu = true
+      await fs.rm(separatedPath, { recursive: true, force: true })
+      updateProgressRaw(video.videoId, 0)
+      await runDemucs(video, tmpDir, mediaPath, demucsModelName, jobCount, forceCpu)
+    }
   }
   updateProgressRaw(video.videoId, 0.95)
 
@@ -388,6 +420,11 @@ async function _processVideo(video, tmpDir) {
   const demucsWavFilesList = await listDemucsOutputFiles(demucsBasePath)
   if (demucsWavFilesList.length === 0) {
     throw new Error('No .wav output stems written - Demucs probably failed')
+  }
+  if (await allSilent(demucsWavFilesList, levelOptions)) {
+    throw new Error(
+      'Demucs wrote silent stems even though the source has sound. Try another model in Preferences.'
+    )
   }
   const demucsConvertedFilesList =
     demucsStemsFiletype === 'wav'
@@ -522,7 +559,11 @@ async function processVideo(video) {
     if (status === null) {
       console.log('Task was canceled by user.')
     } else {
-      setVideoStatusAndPath(video.videoId, { step: 'error' }, null)
+      setVideoStatusAndPath(
+        video.videoId,
+        { step: 'error', message: err && err.message ? err.message : String(err) },
+        null
+      )
     }
   } finally {
     curProgressFtStemIdx = null

@@ -77,6 +77,7 @@
     on:mouseleave={() => (hovered = false)}
     role="button"
     tabindex="0"
+    title={status.step === 'error' && status.message ? status.message : null}
   >
     {#if status.step === 'processing' || status.step === 'downloading'}
       <div class="grow-0 shrink-0 w-5 h-5 text-slate-100 animate-pulse">
