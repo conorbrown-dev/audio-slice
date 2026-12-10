@@ -1,0 +1,23 @@
+{
+  "directories": {
+    "buildResources": "electron-build-resources"
+  },
+  "appId": "com.conorbrown.audioslice",
+  "productName": "Audio Slice",
+  "files": [
+    {
+      "from": "build",
+      "to": "renderer-build"
+    },
+    "main-src",
+    "package.json"
+  ],
+  "asarUnpack": ["node_modules/7zip-bin/**"],
+  "win": {
+    "target": [{ "target": "portable", "arch": ["x64"] }],
+    "artifactName": "Audio-Slice-${version}-Windows.exe"
+  },
+  "portable": {
+    "requestExecutionLevel": "user"
+  }
+}

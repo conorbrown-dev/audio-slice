@@ -9,6 +9,7 @@ import Store from 'electron-store'
 import * as processQueue from './processQueue.js'
 import * as songs from './songs.js'
 import { searchYt } from './searchYt.js'
+import { runFirstLaunchSetup } from './setup/setupWindow.js'
 
 let electronStore = null
 
@@ -209,6 +210,7 @@ async function handleShowFileInFolder(event, filePath) {
 }
 
 let mainWindow = null
+let settingUp = false
 function createWindow() {
   mainWindow = new BrowserWindow({
     title: 'Audio Slice',
@@ -326,6 +328,18 @@ async function main() {
     electronStore = new Store()
     processQueue.setElectronStore(electronStore)
 
+    // The release exe downloads Demucs and the other tools on first launch.
+    const engineDirs = processQueue.getEngineDirs()
+    if (engineDirs && process.env.NODE_ENV !== 'dev') {
+      settingUp = true
+      const ready = await runFirstLaunchSetup(engineDirs)
+      settingUp = false
+      if (!ready) {
+        app.quit()
+        return
+      }
+    }
+
     createWindow()
 
     ipcMain.handle('computeLocalFileHash', handleComputeLocalFileHash)
@@ -361,6 +375,9 @@ async function main() {
   })
 
   app.on('window-all-closed', async () => {
+    if (settingUp) {
+      return
+    }
     await processQueue.deleteYtCacheDir()
     await processQueue.setItems([])
     await processQueue.deleteTmpFolders()

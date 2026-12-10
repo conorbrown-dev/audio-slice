@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Audio Slice setup</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 28px 32px;
+        background: #0f172a;
+        color: #cbd5e1;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        font-size: 14px;
+        user-select: none;
+      }
+      h1 { font-size: 20px; color: #f1f5f9; margin: 0 0 8px; }
+      p { margin: 0 0 14px; line-height: 1.45; }
+      .bar { height: 10px; border-radius: 5px; background: #1e293b; overflow: hidden; margin: 6px 0 8px; }
+      .fill { height: 100%; width: 0; background: #06b6d4; transition: width 0.2s; }
+      .muted { color: #64748b; font-size: 12px; }
+      .error { color: #f87171; }
+      button {
+        margin-top: 10px; padding: 8px 16px; border-radius: 6px; border: 1px solid #06b6d4;
+        background: #0e7490; color: #f1f5f9; font-size: 14px; cursor: pointer;
+      }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">Getting Audio Slice ready</h1>
+    <p id="intro">Downloading what Audio Slice needs to split songs. This only happens once.</p>
+    <div id="step">Starting…</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="muted" id="detail"></div>
+    <p class="error" id="error" hidden></p>
+    <button id="retry" hidden>Try again</button>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const mb = (bytes) => (bytes / 1048576).toFixed(0) + ' MB'
+      window.setup.onIntro(({ firstTime }) => {
+        if (!firstTime) {
+          $('title').textContent = 'Updating the YouTube downloader'
+          $('intro').textContent = 'YouTube changes often, so Audio Slice refreshes yt-dlp every couple of weeks.'
+        } else {
+          $('intro').textContent =
+            'Downloading what Audio Slice needs to split songs, about 2.5 GB. This only happens once, and if it gets cut off it picks up where it stopped.'
+        }
+      })
+      window.setup.onProgress(({ index, count, label, phase, done, total }) => {
+        $('error').hidden = true
+        $('retry').hidden = true
+        $('step').textContent = `Step ${index + 1} of ${count}: ${phase === 'unpack' ? 'unpacking' : 'downloading'} ${label}`
+        if (phase === 'download' && total) {
+          $('fill').style.width = ((done / total) * 100).toFixed(1) + '%'
+          $('detail').textContent = `${mb(done)} of ${mb(total)}`
+        } else if (phase === 'download') {
+          $('fill').style.width = '0%'
+          $('detail').textContent = mb(done)
+        } else {
+          $('fill').style.width = '100%'
+          $('detail').textContent = 'This can take a few minutes for Demucs.'
+        }
+      })
+      window.setup.onError((message) => {
+        $('error').textContent = 'Something went wrong: ' + message
+        $('error').hidden = false
+        $('retry').hidden = false
+      })
+      $('retry').addEventListener('click', () => {
+        $('retry').hidden = true
+        $('error').hidden = true
+        window.setup.retry()
+      })
+    </script>
+  </body>
+</html>

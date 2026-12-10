@@ -1,5 +1,6 @@
 import os from 'os'
 import fs from 'fs/promises'
+import fsSync from 'fs'
 import path from 'path'
 import childProcess from 'child_process'
 import treeKill from 'tree-kill'
@@ -15,42 +16,59 @@ let curItems = [],
   curChildProcess = null
 let curProgressFtStemIdx = null
 
+// Where Demucs, ffmpeg, yt-dlp and the models live:
+// - from source: the folders download-third-party-apps fills in the repo;
+// - a packaged app that ships them next to the exe (npm run build:win): that folder;
+// - otherwise (the single-file release exe): a folder under local app data, filled in by the
+//   first-launch setup, because Demucs is too big to put inside the exe.
+function bundledDir(name) {
+  return path.resolve(path.join(process.resourcesPath, '..', name))
+}
+
+function engineDir() {
+  const base =
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Audio Slice')
+      : app.getPath('userData')
+  return path.join(base, 'Engine')
+}
+
+function hasBundledEngine() {
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  return fsSync.existsSync(path.join(bundledDir('ThirdPartyApps'), 'demucs-cxfreeze', `demucs-cxfreeze${exe}`))
+}
+
 function getPathToThirdPartyApps() {
-  if (process.env.NODE_ENV === 'dev') {
-    if (process.platform === 'win32') {
-      return path.resolve(path.join(import.meta.dirname, '..', 'win-extra-files', 'ThirdPartyApps'))
-    } else if (process.platform === 'darwin') {
-      return path.resolve(path.join(import.meta.dirname, '..', 'mac-extra-files', 'ThirdPartyApps'))
-    } else {
-      return null
-    }
-  } else {
-    if (process.platform === 'win32' || process.platform === 'darwin') {
-      return path.resolve(path.join(process.resourcesPath, '..', 'ThirdPartyApps'))
-    } else {
-      return null
-    }
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return null
   }
+  if (process.env.NODE_ENV === 'dev') {
+    const platformDir = process.platform === 'win32' ? 'win-extra-files' : 'mac-extra-files'
+    return path.resolve(path.join(import.meta.dirname, '..', platformDir, 'ThirdPartyApps'))
+  }
+  return hasBundledEngine() ? bundledDir('ThirdPartyApps') : path.join(engineDir(), 'ThirdPartyApps')
 }
 
 function getPathToModels() {
-  if (process.env.NODE_ENV === 'dev') {
-    if (process.platform === 'win32' || process.platform === 'darwin') {
-      return path.resolve(path.join(import.meta.dirname, '..', 'anyos-extra-files', 'Models'))
-    } else {
-      return null
-    }
-  } else {
-    if (process.platform === 'win32' || process.platform === 'darwin') {
-      return path.resolve(path.join(process.resourcesPath, '..', 'Models'))
-    } else {
-      return null
-    }
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return null
   }
+  if (process.env.NODE_ENV === 'dev') {
+    return path.resolve(path.join(import.meta.dirname, '..', 'anyos-extra-files', 'Models'))
+  }
+  return hasBundledEngine() ? bundledDir('Models') : path.join(engineDir(), 'Models')
 }
 
 const PATH_TO_THIRD_PARTY_APPS = getPathToThirdPartyApps()
 const PATH_TO_MODELS = getPathToModels()
+
+// The folders the first-launch setup installs into, or null when this build doesn't need it.
+export function getEngineDirs() {
+  if (!PATH_TO_THIRD_PARTY_APPS || !PATH_TO_MODELS) {
+    return null
+  }
+  return { thirdPartyDir: PATH_TO_THIRD_PARTY_APPS, modelsDir: PATH_TO_MODELS }
+}
 const PATH_TO_DEMUCS = PATH_TO_THIRD_PARTY_APPS
   ? path.join(PATH_TO_THIRD_PARTY_APPS, 'demucs-cxfreeze')
   : null

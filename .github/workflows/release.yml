@@ -1,0 +1,48 @@
+# Builds the single-file Windows exe and attaches it to a GitHub release.
+# Runs when a version tag like v1.0.0 is pushed:
+#   git tag v1.0.1 && git push origin v1.0.1
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: npm run build:release:win
+
+      - name: Attach the exe to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          exe=$(ls dist/Audio-Slice-*-Windows.exe)
+          notes="Download **$(basename "$exe")** and double-click it. There's nothing to install.
+
+          The first launch downloads Demucs, its models, ffmpeg and yt-dlp (about 2.5 GB, once) into your local app data folder. After that it starts straight into the app.
+
+          Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Click **More info**, then **Run anyway**.
+
+          Splitting uses an NVIDIA GPU when there is one and the CPU otherwise."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$exe" --clobber
+          else
+            gh release create "$TAG" "$exe" --title "Audio Slice $TAG" --notes "$notes"
+          fi

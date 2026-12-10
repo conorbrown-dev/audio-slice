@@ -14,7 +14,17 @@ It is built on [StemRoller](https://github.com/stemrollerapp/stemroller), which 
 
 Detection is heuristic. Tempo can come out at half or double the real value, so the app shows both. Chords cover major, minor, power chords, 7, m7 and maj7. Drums to MIDI only knows kick, snare and closed hi-hat, so toms and cymbals come out as one of those or not at all, and a hi-hat played on the same beat as a snare is usually left out.
 
-## Run it on Windows
+## Download for Windows
+
+Grab `Audio-Slice-<version>-Windows.exe` from the [Releases](https://github.com/conorbrown-dev/audio-slice/releases) page and double-click it. There's nothing to install.
+
+The first launch downloads Demucs, its models, ffmpeg and yt-dlp, about 2.5 GB, into `%LOCALAPPDATA%\Audio Slice\Engine`. That happens once, and a cut-off download picks up where it stopped. yt-dlp is refreshed every two weeks so YouTube keeps working.
+
+The exe isn't code-signed, so Windows SmartScreen may warn about an unknown publisher. Click **More info**, then **Run anyway**.
+
+To publish a new version, bump `version` in `package.json`, then push a tag: `git tag v1.0.1 && git push origin v1.0.1`. The Release workflow builds the exe on GitHub and attaches it to the release.
+
+## Run it from source on Windows
 
 You need [Git](https://git-scm.com/download/win) and [Node.js](https://nodejs.org/) 22 or newer.
 
@@ -33,6 +43,8 @@ To build a standalone app instead of running from source:
 ```
 npm run build:win
 ```
+
+That folder build includes Demucs and the models, so it's several GB. `npm run build:release:win` makes the single-file exe instead, the same one the Releases page has.
 
 The app lands in `dist/win-unpacked/Audio Slice.exe`.
 
