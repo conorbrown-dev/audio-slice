@@ -25,7 +25,7 @@ npm run download-third-party-apps
 npm run dev
 ```
 
-`download-third-party-apps` fetches the CUDA build of Demucs, the models, ffmpeg and yt-dlp, a few GB in all. It only needs to run once.
+`download-third-party-apps` fetches the CUDA build of Demucs, the models, ffmpeg and yt-dlp, a few GB in all. Running it again skips what you already have and updates yt-dlp, which is worth doing if YouTube downloads start failing.
 
 To build a standalone app instead of running from source:
 
