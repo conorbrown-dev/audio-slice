@@ -220,7 +220,28 @@ async function downloadYoutube(videoId, downloadPath) {
     '--progress',
     videoUrl,
   ]
-  await spawnAndWait(videoId, path.dirname(downloadPath), YT_DLP_EXE_NAME, ytDlpExeArgs, false)
+  const code = await spawnAndWait(
+    videoId,
+    path.dirname(downloadPath),
+    YT_DLP_EXE_NAME,
+    ytDlpExeArgs,
+    false
+  )
+  // Stop here when YouTube refuses the download, rather than handing Demucs a file that isn't there
+  if (code !== 0 || !(await pathExists(downloadPath))) {
+    throw new Error(
+      `yt-dlp could not download this video (exit code ${code}). Run "npm run download-third-party-apps" to update yt-dlp, or drop the audio file on the window instead.`
+    )
+  }
+}
+
+async function pathExists(filePath) {
+  try {
+    await fs.access(filePath)
+    return true
+  } catch (err) {
+    return false
+  }
 }
 
 async function findDemucsOutputDir(basePath) {
@@ -356,8 +377,11 @@ async function _processVideo(video, tmpDir) {
   } else {
     curProgressFtStemIdx = null
   }
-  await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
+  const demucsCode = await spawnAndWait(video.videoId, tmpDir, DEMUCS_EXE_NAME, demucsExeArgs, true)
   curProgressFtStemIdx = null
+  if (demucsCode !== 0) {
+    throw new Error(`Demucs failed with exit code ${demucsCode}`)
+  }
   updateProgressRaw(video.videoId, 0.95)
 
   const demucsBasePath = await findDemucsOutputDir(path.join(tmpDir, 'separated', demucsModelName))
